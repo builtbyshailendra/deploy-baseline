@@ -130,6 +130,23 @@ scripts/backup.sh > backup.sql
 scripts/restore.sh < backup.sql
 ```
 
+**Check the restored rows.** For the small demo database, pause writes and run
+this command just before taking a backup and again immediately after restoring it.
+The output should match exactly. It includes both row counts and separate SHA-256
+digests of the complete requests and audit history, ordered by primary key.
+
+```bash
+kubectl -n serviceops exec -i statefulset/postgres -- \
+  env PGTZ=UTC psql -X -qAt -v ON_ERROR_STOP=1 -U postgres serviceops < scripts/restore-snapshot.sql
+```
+
+The [CI drill](test/restore.sh) changes a request title inside a transaction,
+checks that only the request digest changes, then rolls that edit back. It adds
+a request through the app, restores the dump, compares both tables, tests that
+the database rejects an audit edit and runs a fresh request through the app.
+This assumes exclusive use of a small database. A busy database would need a
+snapshot shared with the dump and a way to compare large tables in chunks.
+
 **Stop.** `kind delete cluster --name serviceops` deletes the cluster and its data.
 
 ## What it doesn't do

@@ -149,22 +149,8 @@ jobs:
       - name: smoke test again after the rollback
         run: python3 scripts/smoke.py http://127.0.0.1:8080
 
-      - name: back up the database, change it, restore it
-        run: |
-          count() {
-            kubectl -n serviceops exec statefulset/postgres --               psql -U postgres -tAc "SELECT count(*) FROM service_requests" serviceops
-          }
-          scripts/backup.sh > backup.sql
-          before=$(count)
-          python3 scripts/smoke.py http://127.0.0.1:8080 > /dev/null
-          echo "requests: $before at the backup, $(count) after another smoke test"
-          CONFIRM=yes scripts/restore.sh < backup.sql
-          after=$(count)
-          echo "requests after the restore: $after"
-          [ "$after" = "$before" ] || { echo "::error::the restore didn't bring back the backed-up data"; exit 1; }
-          # The app still works on the restored database, audit trigger included.
-          python3 scripts/smoke.py http://127.0.0.1:8080
-          kubectl -n serviceops exec statefulset/postgres --             psql -U postgres -tAc "SELECT count(*) FROM pg_trigger WHERE tgname = 'audit_events_append_only'" serviceops             | grep -qx 1
+      - name: restore the exact requests and their audit history
+        run: bash test/restore.sh
 
       - name: a database outage makes the backend not-ready, not restarted
         run: |
