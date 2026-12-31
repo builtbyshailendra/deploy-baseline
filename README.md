@@ -130,6 +130,26 @@ scripts/backup.sh > backup.sql
 scripts/restore.sh < backup.sql
 ```
 
+**Check the restored rows.** For the small demo database, pause writes and run
+this command just before taking a backup and again immediately after restoring it.
+The output should match exactly. It includes both row counts and separate SHA-256
+digests of the complete requests, audit history and retry keys, ordered by primary key.
+
+```bash
+kubectl -n serviceops exec -i statefulset/postgres -- \
+  env PGTZ=UTC psql -X -qAt -v ON_ERROR_STOP=1 -U postgres serviceops < scripts/restore-snapshot.sql
+```
+
+The [CI drill](test/restore.sh) creates a ticket with an idempotency key before
+backup. It changes a title inside a transaction, checks that only the request
+digest changes and rolls the edit back. It adds a request through the app,
+restores the dump and compares all three tables. Retrying the original submission
+must return HTTP 200 with the same ticket ID and leave the records unchanged.
+The drill also checks that the database rejects an audit edit and that a fresh
+request works. It requires a ServiceOps build that supports intake keys.
+This assumes exclusive use of a small database. A busy database would need a
+snapshot shared with the dump and a way to compare large tables in chunks.
+
 **Stop.** `kind delete cluster --name serviceops` deletes the cluster and its data.
 
 ## What it doesn't do
@@ -193,7 +213,7 @@ Every pod has three checks:
 **Built:** if a release isn't ready in time, [`scripts/deploy.sh`](scripts/deploy.sh) runs `kubectl rollout undo` on every Deployment that release changed and exits with an error. CI proves it on every push:
 
 1. It builds a release called `bad`, whose backend crashes on startup ([`test/bad-release.Dockerfile`](test/bad-release.Dockerfile)). Its frontend is unchanged.
-2. [`scripts/watch.py`](scripts/watch.py) starts calling the app through the cluster five times a second.
+2. [`scripts/watch.py`](scripts/watch.py) checks readiness about five times a second. Independently, [a synthetic client](test/retry.py) creates a ticket before the rollout, retries the same submission every two seconds during it and verifies the original ticket ID, one matching row and one creation event afterwards. Both serving replicas must understand the retry key. This exercise covers a bad build that never becomes ready.
 3. It deploys `bad`. The new backend pod never becomes ready, so the old pods keep serving. After 60 seconds the script rolls back both the backend and the frontend.
 4. The job fails unless the deploy was refused, both Deployments are back on the previous images, the watcher saw no failed calls and the smoke test passes again.
 
