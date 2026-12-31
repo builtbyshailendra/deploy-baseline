@@ -5,8 +5,8 @@
     ...deploy something...
     kill -TERM %1        # prints the summary; exits 1 if any call failed
 
-Used in CI to check that users wouldn't notice a bad release being refused and
-rolled back. Standard library only.
+CI samples readiness while a bad release is rolled back. The separate retry
+drill checks ticket identity. Standard library only.
 """
 from __future__ import annotations
 
@@ -19,27 +19,31 @@ import urllib.request
 url = sys.argv[1]
 calls = 0
 failures: list[str] = []
+stopping = False
 
 
 def stop(*_: object) -> None:
-    raise KeyboardInterrupt
+    # Finish the in-flight probe. Interrupting urlopen could hide a timeout.
+    global stopping
+    stopping = True
 
 
 signal.signal(signal.SIGTERM, stop)
+signal.signal(signal.SIGINT, stop)
 started = time.monotonic()
-try:
-    while True:
-        calls += 1
-        try:
-            with urllib.request.urlopen(url, timeout=3) as response:
-                if response.status != 200:
-                    failures.append(f"{time.monotonic() - started:6.1f}s HTTP {response.status}")
-        except (urllib.error.URLError, OSError) as error:
-            failures.append(f"{time.monotonic() - started:6.1f}s {error}")
+while not stopping:
+    try:
+        with urllib.request.urlopen(url, timeout=3) as response:
+            if response.status != 200:
+                failures.append(f"{time.monotonic() - started:6.1f}s HTTP {response.status}")
+    except (urllib.error.URLError, OSError) as error:
+        failures.append(f"{time.monotonic() - started:6.1f}s {error}")
+    calls += 1
+    if not stopping:
         time.sleep(0.2)
-except KeyboardInterrupt:
-    pass
 
+if not calls:
+    sys.exit("No readiness probe completed")
 print(f"{calls} calls to {url} over {time.monotonic() - started:.0f}s, {len(failures)} failed")
 for failure in failures[:20]:
     print("  ", failure)
