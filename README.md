@@ -133,17 +133,20 @@ scripts/restore.sh < backup.sql
 **Check the restored rows.** For the small demo database, pause writes and run
 this command just before taking a backup and again immediately after restoring it.
 The output should match exactly. It includes both row counts and separate SHA-256
-digests of the complete requests and audit history, ordered by primary key.
+digests of the complete requests, audit history and retry keys, ordered by primary key.
 
 ```bash
 kubectl -n serviceops exec -i statefulset/postgres -- \
   env PGTZ=UTC psql -X -qAt -v ON_ERROR_STOP=1 -U postgres serviceops < scripts/restore-snapshot.sql
 ```
 
-The [CI drill](test/restore.sh) changes a request title inside a transaction,
-checks that only the request digest changes, then rolls that edit back. It adds
-a request through the app, restores the dump, compares both tables, tests that
-the database rejects an audit edit and runs a fresh request through the app.
+The [CI drill](test/restore.sh) creates a ticket with an idempotency key before
+backup. It changes a title inside a transaction, checks that only the request
+digest changes and rolls the edit back. It adds a request through the app,
+restores the dump and compares all three tables. Retrying the original submission
+must return HTTP 200 with the same ticket ID and leave the records unchanged.
+The drill also checks that the database rejects an audit edit and that a fresh
+request works. It requires a ServiceOps build that supports intake keys.
 This assumes exclusive use of a small database. A busy database would need a
 snapshot shared with the dump and a way to compare large tables in chunks.
 

@@ -25,20 +25,23 @@ snapshot() {
 
 dump=$(mktemp)
 trap 'rm -f "$dump"' EXIT
+# Remember a client's original key and response outside the database.
+key="recovery-${dump##*/}"
+ticket=$(python3 test/retry.py http://127.0.0.1:8080 "$key")
 # No concurrent writers during this drill. Check that assumption around the dump.
 before=$(snapshot original)
-[[ $before =~ ^[1-9][0-9]*\|[1-9][0-9]*\|[0-9a-f]{64}\|[0-9a-f]{64}$ ]] ||
-  fail "expected nonempty requests and history"
+[[ $before =~ ^[1-9][0-9]*\|[1-9][0-9]*\|[0-9a-f]{64}\|[0-9a-f]{64}\|[0-9a-f]{64}$ ]] ||
+  fail "expected nonempty requests, history and intake keys"
 scripts/backup.sh > "$dump"
 at_dump=$(snapshot original)
 [ "$at_dump" = "$before" ] || fail "data changed during backup"
 
 # Prove that the check catches a wrong title with both counts unchanged.
-IFS='|' read -r requests events rows history <<< "$before"
+IFS='|' read -r requests events rows history keys <<< "$before"
 changed=$(snapshot change-title)
-IFS='|' read -r n m changed_rows changed_history <<< "$changed"
+IFS='|' read -r n m changed_rows changed_history changed_keys <<< "$changed"
 [ "$n" = "$requests" ] && [ "$m" = "$events" ] &&
-  [ "$changed_rows" != "$rows" ] && [ "$changed_history" = "$history" ] ||
+  [ "$changed_rows" != "$rows" ] && [ "$changed_history" = "$history" ] && [ "$changed_keys" = "$keys" ] ||
   fail "negative control didn't isolate a changed request"
 echo "Detected a changed title with $requests requests and $events events."
 
@@ -50,8 +53,13 @@ IFS='|' read -r n m _ <<< "$added"
 
 CONFIRM=yes scripts/restore.sh < "$dump"
 restored=$(snapshot original)
-[ "$restored" = "$before" ] || fail "request or audit data differs from the backup"
+[ "$restored" = "$before" ] || fail "request, audit or retry data differs from the backup"
 echo "Restored all $requests requests and $events events with matching contents."
+
+python3 test/retry.py http://127.0.0.1:8080 "$key" "$ticket"
+after_retry=$(snapshot original)
+[ "$after_retry" = "$before" ] || fail "retry after restore changed stored data"
+echo "Retry returned ticket #$ticket without changing any stored records."
 
 # Exercise the restored trigger. A disabled trigger can still appear in pg_trigger.
 sql <<'SQL'
