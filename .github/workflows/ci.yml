@@ -115,25 +115,41 @@ jobs:
       - name: smoke test through the NodePort
         run: python3 scripts/smoke.py http://127.0.0.1:8080
 
-      - name: a bad release is refused and rolled back, and users don't notice
+      - name: replay a ticket across a failed rollout and check both deployments
         run: |
           # Release "bad": the backend crashes on startup; the frontend is unchanged.
           docker build -f test/bad-release.Dockerfile             --build-arg BASE="$REGISTRY/serviceops-backend:$TAG"             -t "$REGISTRY/serviceops-backend:bad" test
           docker tag "$REGISTRY/serviceops-frontend:$TAG" "$REGISTRY/serviceops-frontend:bad"
           kind load docker-image --name serviceops             "$REGISTRY/serviceops-backend:bad" "$REGISTRY/serviceops-frontend:bad"
 
-          python3 scripts/watch.py http://127.0.0.1:8080/api/ready > watch.log 2>&1 &
+          base=http://127.0.0.1:8080
+          key="rollout-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT"
+          ticket=$(python3 test/retry.py "$base" "$key")
+          python3 scripts/watch.py "$base/api/ready" > watch.log 2>&1 &
           watcher=$!
 
-          if TIMEOUT=60s scripts/deploy.sh bad; then
-            echo "::error::the bad release was accepted"
-            exit 1
-          fi
+          TIMEOUT=60s scripts/deploy.sh bad > rollout.log 2>&1 &
+          deploy_pid=$!
+          replays=0
+          replay_ok=1
+          while kill -0 "$deploy_pid" 2>/dev/null; do
+            python3 test/retry.py "$base" "$key" "$ticket" || replay_ok=0
+            replays=$((replays + 1))
+            sleep 2
+          done
+          deploy_rc=0
+          wait "$deploy_pid" || deploy_rc=$?
+          cat rollout.log
 
           kill -TERM "$watcher"
           watch_ok=0
           wait "$watcher" || watch_ok=$?
           cat watch.log
+          test "$deploy_rc" -eq 1
+          grep -Fxq 'Rolled back. The release before bad is still serving.' rollout.log
+          test "$replays" -ge 2 && test "$replay_ok" -eq 1 || exit 1
+          python3 test/retry.py "$base" "$key" "$ticket" --verify
+          echo "$replays keyed retries during rollout and a final replay kept ticket #$ticket and one creation event."
 
           for d in backend frontend; do
             image=$(kubectl -n serviceops get deployment "$d" -o jsonpath='{.spec.template.spec.containers[0].image}')

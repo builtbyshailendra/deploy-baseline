@@ -213,7 +213,7 @@ Every pod has three checks:
 **Built:** if a release isn't ready in time, [`scripts/deploy.sh`](scripts/deploy.sh) runs `kubectl rollout undo` on every Deployment that release changed and exits with an error. CI proves it on every push:
 
 1. It builds a release called `bad`, whose backend crashes on startup ([`test/bad-release.Dockerfile`](test/bad-release.Dockerfile)). Its frontend is unchanged.
-2. [`scripts/watch.py`](scripts/watch.py) starts calling the app through the cluster five times a second.
+2. [`scripts/watch.py`](scripts/watch.py) checks readiness about five times a second. Independently, [a synthetic client](test/retry.py) creates a ticket before the rollout, retries the same submission every two seconds during it and verifies the original ticket ID, one matching row and one creation event afterwards. Both serving replicas must understand the retry key. This exercise covers a bad build that never becomes ready.
 3. It deploys `bad`. The new backend pod never becomes ready, so the old pods keep serving. After 60 seconds the script rolls back both the backend and the frontend.
 4. The job fails unless the deploy was refused, both Deployments are back on the previous images, the watcher saw no failed calls and the smoke test passes again.
 
