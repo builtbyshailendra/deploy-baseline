@@ -25,6 +25,11 @@ jobs:
       - name: check shutdown during a readiness probe
         run: python3 -m unittest discover -s test -p test_watch.py
 
+      - name: a small region can be paused while the fleet stays green, and silence is never healthy
+        run: |
+          python3 -m unittest discover -s test -p test_regional.py
+          python3 regional/gate.py --check
+
       - name: name the images after this commit
         id: names
         run: |

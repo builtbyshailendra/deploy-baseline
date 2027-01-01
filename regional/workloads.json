@@ -5,7 +5,7 @@
   "workloads": [
     {
       "id": "ten-failures-in-b",
-      "why": "The case from the brief: 9,990 successes in A and 10 failures in B. The global success rate is 99.9%, above the objective.",
+      "why": "The headline case: 9,990 successes in A and 10 failures in B. The global success rate is 99.9%, above the objective.",
       "regions": {
         "A": {"per_minute": 333, "errors": {"from": 0, "rate": 0.0}},
         "B": {"every_minutes": 3, "errors": {"from": 0, "rate": 1.0}}

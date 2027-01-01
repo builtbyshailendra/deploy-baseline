@@ -1,0 +1,89 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>deploy-baseline: the region the global dashboard missed</title>
+<style>
+  :root { --ink: #1c1c1e; --muted: #6b6b70; --line: #dcdce0; --ok: #15803d; --bad: #b91c1c; --warn: #b45309; --idle: #6b7280; }
+  * { box-sizing: border-box; }
+  body { margin: 0; font: 15px/1.45 system-ui, -apple-system, "Segoe UI", sans-serif; color: var(--ink); background: #f7f7f8; }
+  header, .controls, main { padding: 0 24px; }
+  header { padding-top: 20px; }
+  h1 { font-size: 20px; margin: 0 0 4px; }
+  header p { margin: 0 0 10px; color: var(--muted); max-width: 78ch; }
+  .controls { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; margin-bottom: 12px; }
+  button { font: inherit; font-size: 13px; padding: 5px 10px; border: 1px solid var(--line); background: #fff; border-radius: 6px; cursor: pointer; }
+  button[aria-pressed="true"] { background: var(--ink); color: #fff; border-color: var(--ink); }
+  .scrub { display: flex; gap: 10px; align-items: center; margin: 4px 0 14px; }
+  .scrub input { width: min(520px, 70vw); }
+  .tiles { display: grid; grid-template-columns: repeat(auto-fill, minmax(200px, 1fr)); gap: 10px; }
+  .tile { background: #fff; border: 1px solid var(--line); border-top: 6px solid var(--idle); border-radius: 6px; padding: 10px 12px; }
+  .tile h2 { margin: 0 0 4px; font-size: 14px; }
+  .tile .state { font-size: 20px; font-weight: 700; }
+  .tile .note { font-size: 13px; color: var(--muted); }
+  .continue, .healthy { border-top-color: var(--ok); } .continue .state, .healthy .state { color: var(--ok); }
+  .pause, .paused { border-top-color: var(--bad); } .pause .state, .paused .state { color: var(--bad); }
+  .watching { border-top-color: var(--warn); } .watching .state { color: var(--warn); }
+  .unknown .state { color: var(--idle); }
+  .why { color: var(--muted); font-size: 13px; max-width: 78ch; margin-top: 14px; }
+</style>
+</head>
+<body>
+<header>
+  <h1>The region the global dashboard missed</h1>
+  <p>A release goes out to every region at once. The fleet tile adds every request together; each region tile is judged on its own, with a minimum number of failures before a pause and no verdict at all for a region that sent nothing. Pick a workload, then move through the release one minute at a time.</p>
+</header>
+<div class="controls" id="workloads"></div>
+<main>
+  <div class="scrub"><label for="minute">Minute</label><input type="range" id="minute" min="0" value="0"><span id="clock"></span></div>
+  <div class="tiles" id="tiles"></div>
+  <p class="why" id="why"></p>
+  <p class="why" id="rules"></p>
+</main>
+<script src="demo-data.js"></script>
+<script>
+(function () {
+  var D = window.REGIONAL, state = { w: 0, m: 0 };
+  var WORDS = { pause: "Pause", paused: "Paused", healthy: "Healthy", watching: "Not enough data", unknown: "Unknown", "continue": "Continue" };
+  function el(tag, cls, text) { var e = document.createElement(tag); if (cls) e.setAttribute("class", cls); if (text != null) e.textContent = text; return e; }
+  function tile(title, cls, big, note) {
+    var t = el("div", "tile " + cls);
+    t.appendChild(el("h2", null, title)); t.appendChild(el("div", "state", big)); t.appendChild(el("div", "note", note));
+    return t;
+  }
+  function n(k, word) { return k + " " + word + (k === 1 ? "" : "s"); }
+  function pct(x) { return x == null ? "no requests yet" : (x * 100).toFixed(2) + "% of requests succeeded so far"; }
+  function draw() {
+    var w = D.workloads[state.w], row = w.timeline[state.m];
+    Array.prototype.forEach.call(document.getElementById("workloads").children, function (b, i) { b.setAttribute("aria-pressed", i === state.w ? "true" : "false"); });
+    document.getElementById("minute").setAttribute("max", String(w.timeline.length - 1));
+    document.getElementById("minute").value = String(state.m);
+    document.getElementById("clock").textContent = state.m + " of " + (w.timeline.length - 1);
+    var tiles = document.getElementById("tiles"); tiles.innerHTML = "";
+    var g = row.global.state === "pause" ? "pause" : "continue";
+    tiles.appendChild(tile("Whole fleet", g, g === "pause" ? "Pause" : "Continue", pct(row.global_success) + ", objective " + (D.objective * 100) + "%"));
+    Object.keys(row.regions).forEach(function (name) {
+      var r = row.regions[name], now = r.this_minute;
+      var note = r.state === "paused" ? "Paused at minute " + w.paused_at[name] + ", after " + n(w.failures_before_pause[name], "failed request")
+        : n(r.requests, "request") + " in the last " + D.long + " minutes, " + r.failed + " failed; this minute " + now[0] + " sent, " + now[1] + " failed";
+      tiles.appendChild(tile("Region " + name, r.state, WORDS[r.state], note));
+    });
+    document.getElementById("why").textContent = w.why;
+  }
+  D.workloads.forEach(function (w, i) {
+    var b = el("button", null, w.id.replace(/-/g, " "));
+    b.setAttribute("type", "button");
+    b.addEventListener("click", function () { state.w = i; state.m = 0; draw(); });
+    document.getElementById("workloads").appendChild(b);
+  });
+  document.getElementById("minute").addEventListener("input", function (e) { state.m = Number(e.target.value); draw(); });
+  document.getElementById("rules").textContent = "A region pauses when it has at least " + D.min_failures + " failed requests in " + D.long +
+    " minutes and the error rate in both the " + D.short + "-minute and " + D.long + "-minute windows is, with 95% confidence, above " +
+    (D.burn * (1 - D.objective) * 100).toFixed(1) + "%. It is called healthy only after about " + D.smallest_healthy + " requests in " + D.long + " minutes with none failed.";
+  draw();
+  window.__regional = { state: state, draw: draw };
+})();
+</script>
+</body>
+</html>
