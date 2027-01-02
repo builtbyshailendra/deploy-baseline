@@ -152,6 +152,35 @@ snapshot shared with the dump and a way to compare large tables in chunks.
 
 **Stop.** `kind delete cluster --name serviceops` deletes the cluster and its data.
 
+## A region can be down while the release stays green
+
+The rollback above watches the whole service. A release that breaks one small region can pass that check: 9,990 good requests in region A and 10 failed requests in region B is 99.9% success, above a 99.5% objective, while B has lost every request. [`regional/gate.py`](regional/gate.py) replays synthetic request logs for a 30-minute release and decides every minute, for the fleet and for each region, between **pause**, **healthy**, **not enough data** and **unknown**.
+
+- **Pause** needs at least 3 failed requests in the last 12 minutes, and an error rate that is above 1% (twice the error budget) with 95% confidence in both the last minute and the last 12 minutes. The two windows keep one bad minute from pausing anything.
+- **Healthy** needs the error rate to be below 1% with 95% confidence. That takes about 299 requests in 12 minutes with none failed, so a small region is "not enough data" rather than green.
+- **Unknown** is a region that sent nothing. Silence isn't health.
+- Pausing a region pauses only that region. Only the fleet's own numbers can stop the whole release.
+
+The six cases and what the gate had to do were written in [`regional/workloads.json`](regional/workloads.json) before the gate. The last column is the control: a per-region error rate with no volume rule, where a region with no requests counts as healthy.
+
+<!-- regional -->
+| Workload | Fleet success | Global gate | Regional gate | Failures before the pause | False alarms | Plain per-region rate | As expected |
+|---|--:|---|---|---|--:|---|---|
+| ten-failures-in-b | 99.90% | continue | B paused at minute 6 | B: 3 | 0 | B paused at minute 0 | yes |
+| quiet-region | 100.00% | continue | no pause; C unknown | — | 0 | no pause; C healthy | yes |
+| one-error-tiny-sample | 99.99% | continue | no pause; B watching | — | 0 | B paused at minute 14 | yes |
+| transient-blip | 99.71% | continue | no pause | — | 0 | no pause | yes |
+| sustained-in-a | 94.34% | pause | A paused at minute 13; B watching | A: 66 | 0 | A paused at minute 13 | yes |
+| healthy-small-region | 99.81% | continue | no pause; B watching | — | 0 | no pause | yes |
+
+Smallest volume that can pause a region: 3 failed requests in 12 minutes.
+Smallest volume that can be called healthy: 299 requests in 12 minutes with none failed.
+<!-- /regional -->
+
+In the first case, the fleet stays at 99.9% and never pauses, and region B pauses at minute 6, after its third failed request. The plain rate pauses B after one request, and also pauses B in the case with one failure in three requests, and calls the silent region C healthy.
+
+[`regional/demo.html`](regional/demo.html) shows the fleet tile beside each region for every case, minute by minute. `python3 regional/gate.py --check` runs in CI. Limits: the logs are made up and evenly spread; real traffic is bursty, and a real gate would read these counts from Prometheus by region label. While the gate was being written, the log generator had a bug that put a whole release's worth of failures into one minute; it was fixed before any numbers here were recorded, and the gate's rules didn't change.
+
 ## What it doesn't do
 
 - **No cloud, and no Terraform yet.** Everything runs on one machine or in a kind cluster inside CI. Terraform for a real cluster and a managed database is the next step.

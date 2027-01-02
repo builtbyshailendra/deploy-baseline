@@ -1,0 +1,60 @@
+{
+  "_about": "Synthetic request logs for a 30-minute release, and what a rollout gate must decide. Written before the gate. Objective: 99.5% of requests succeed. Every region and request is made up.",
+  "objective": 0.995,
+  "minutes": 30,
+  "workloads": [
+    {
+      "id": "ten-failures-in-b",
+      "why": "The headline case: 9,990 successes in A and 10 failures in B. The global success rate is 99.9%, above the objective.",
+      "regions": {
+        "A": {"per_minute": 333, "errors": {"from": 0, "rate": 0.0}},
+        "B": {"every_minutes": 3, "errors": {"from": 0, "rate": 1.0}}
+      },
+      "expect": {"global": "continue", "pause": ["B"], "never_pause": ["A"], "max_failures_before_pause": {"B": 4}}
+    },
+    {
+      "id": "quiet-region",
+      "why": "Control: region C sends no requests at all during the release.",
+      "regions": {
+        "A": {"per_minute": 333, "errors": {"from": 0, "rate": 0.0}},
+        "C": {"per_minute": 0}
+      },
+      "expect": {"global": "continue", "pause": [], "never_pause": ["A", "C"], "final_state": {"C": "unknown"}}
+    },
+    {
+      "id": "one-error-tiny-sample",
+      "why": "Control: region B sends 3 requests and one fails. That must not pause B and must not roll back the fleet.",
+      "regions": {
+        "A": {"per_minute": 333, "errors": {"from": 0, "rate": 0.0}},
+        "B": {"at_minutes": [4, 14, 24], "fail_at": [14]}
+      },
+      "expect": {"global": "continue", "pause": [], "never_pause": ["A", "B"]}
+    },
+    {
+      "id": "transient-blip",
+      "why": "A has one bad minute (30 of 333 fail in minute 10) and recovers.",
+      "regions": {
+        "A": {"per_minute": 333, "errors": {"from": 10, "until": 11, "rate": 0.09}}
+      },
+      "expect": {"global": "continue", "pause": [], "never_pause": ["A"]}
+    },
+    {
+      "id": "sustained-in-a",
+      "why": "From minute 12, 10% of A's requests fail and keep failing.",
+      "regions": {
+        "A": {"per_minute": 333, "errors": {"from": 12, "rate": 0.10}},
+        "B": {"per_minute": 20, "errors": {"from": 0, "rate": 0.0}}
+      },
+      "expect": {"global": "pause", "pause": ["A"], "never_pause": ["B"], "max_minutes_to_pause": {"A": 5}}
+    },
+    {
+      "id": "healthy-small-region",
+      "why": "Both regions healthy; B is small (2 requests a minute) with the usual 0.2% background errors.",
+      "regions": {
+        "A": {"per_minute": 333, "errors": {"from": 0, "rate": 0.002}},
+        "B": {"per_minute": 2, "errors": {"from": 0, "rate": 0.002}}
+      },
+      "expect": {"global": "continue", "pause": [], "never_pause": ["A", "B"]}
+    }
+  ]
+}
