@@ -61,8 +61,9 @@
     document.getElementById("minute").value = String(state.m);
     document.getElementById("clock").textContent = state.m + " of " + (w.timeline.length - 1);
     var tiles = document.getElementById("tiles"); tiles.innerHTML = "";
-    var g = row.global.state === "pause" ? "pause" : "continue";
-    tiles.appendChild(tile("Whole fleet", g, g === "pause" ? "Pause" : "Continue", pct(row.global_success) + ", objective " + (D.objective * 100) + "%"));
+    var g = row.global.state;
+    if (g !== "pause" && g !== "unknown") g = "continue";
+    tiles.appendChild(tile("Whole fleet", g, WORDS[g], pct(row.global_success) + ", objective " + (D.objective * 100) + "%"));
     Object.keys(row.regions).forEach(function (name) {
       var r = row.regions[name], now = r.this_minute;
       var note = r.state === "paused" ? "Paused at minute " + w.paused_at[name] + ", after " + n(w.failures_before_pause[name], "failed request")

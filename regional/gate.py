@@ -145,9 +145,10 @@ def replay(case: dict, objective: float) -> dict:
     first_failure = {r: next((m for m, (_, f) in enumerate(log) if f), None) for r, log in logs.items()}
     failures_before = {r: sum(f for _, f in logs[r][: paused_at[r] + 1]) for r in paused_at}
     global_paused = any(row["global"]["state"] == "pause" for row in timeline)
+    global_state = "unknown" if timeline[-1]["global"]["state"] == "unknown" else "continue"
     return {"id": case["id"], "why": case["why"], "timeline": timeline, "paused_at": paused_at,
             "first_failure": first_failure, "failures_before_pause": failures_before,
-            "global": "pause" if global_paused else "continue", "plain_paused_at": plain_paused,
+            "global": "pause" if global_paused else global_state, "plain_paused_at": plain_paused,
             "plain_final": {r: plain(log, minutes - 1, budget) for r, log in logs.items()},
             "global_success": timeline[-1]["global_success"],
             "final": {r: timeline[-1]["regions"][r]["state"] for r in logs}}
@@ -198,7 +199,8 @@ def main() -> int:
         before = ", ".join(f"{k}: {v}" for k, v in r["failures_before_pause"].items()) or "—"
         naive = ", ".join(f"{k} paused at minute {v}" for k, v in r["plain_paused_at"].items()) or "no pause"
         naive += "".join(f"; {k} healthy" for k, n in ((k, case["regions"][k]) for k in r["final"]) if r["final"][k] == "unknown")
-        print(f"| {r['id']} | {r['global_success']:.2%} | {r['global']} | {regional} | {before} | {false} | {naive} | "
+        success = "n/a" if r["global_success"] is None else f"{r['global_success']:.2%}"
+        print(f"| {r['id']} | {success} | {r['global']} | {regional} | {before} | {false} | {naive} | "
               f"{'yes' if not problems else 'no: ' + '; '.join(problems)} |")
     print(f"\nSmallest volume that can pause a region: {MIN_FAILURES} failed requests in {LONG} minutes.")
     print(f"Smallest volume that can be called healthy: {smallest_healthy(1 - objective)} requests in {LONG} minutes with none failed.")

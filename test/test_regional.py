@@ -46,6 +46,12 @@ class Decide(unittest.TestCase):
 
 
 class Workloads(unittest.TestCase):
+    def test_no_traffic_gives_no_global_clearance(self):
+        silent = {"id": "silent", "why": "no traffic", "regions": {"A": {"per_minute": 0}}}
+        result = gate.replay(silent, gate.CASES["objective"])
+        self.assertIsNone(result["global_success"])
+        self.assertEqual(result["global"], "unknown")
+
     def test_every_workload_gets_what_was_written_down(self):
         for case in gate.CASES["workloads"]:
             with self.subTest(case["id"]):
